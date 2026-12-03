@@ -98,8 +98,23 @@ def judge(text: str, claims_evidence: list[dict]) -> dict | None:
         '  "reason": "分析理由，说明依据了哪些证据、为什么这么判",\n'
         '  "support": ["支持该结论的证据要点", "..."],\n'
         '  "against": ["反驳该结论的证据要点", "..."],\n'
-        '  "uncertainties": ["不确定因素或需要进一步核实的点", "..."]\n'
+        '  "uncertainties": ["不确定因素或需要进一步核实的点", "..."],\n'
+        '  "impact_analysis": {\n'
+        '    "historical_events": [{"name": "事件名称", "time": "发生时间", '
+        '"process": "事件经过", "impact": "实际影响", "relevance": "与该说法的关联", '
+        '"source_url": "检索证据里出现过的链接"}],\n'
+        '    "potential_impacts": [{"title": "影响标题", "detail": "具体说明", '
+        '"source_url": "检索证据里出现过的链接，没有就留空"}],\n'
+        '    "notice": "资料不足时的说明，没有就留空字符串"\n'
+        '  }\n'
         "}\n\n"
+        "impact_analysis 的硬性规则：\n"
+        "1. historical_events 只能写被证据明确证实、真实发生过的历史事件，"
+        "source_url 必须逐字复制“检索到的证据”中出现过的链接，绝不编造事件、时间或链接；\n"
+        "2. potential_impacts 是相信该错误说法可能带来的现实后果，属于推测，"
+        "不要写成既成事实，没有可靠依据时 source_url 留空；\n"
+        "3. 完全没有相关事件或影响时，两个数组都返回 []，并在 notice 里说明原因；\n"
+        "4. 宁可少给，也不要凑数。\n\n"
         f"待核查信息：{text}\n\n检索到的证据：{evidence_text}"
     )
     try:
