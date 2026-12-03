@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 const currentPage = ref('home')
 const inputText = ref('')
 const showResult = ref(false)
+const report = ref(null)
 const isChecking = ref(false)
 const historyList = ref([])
 const reportTime = ref('')
@@ -16,8 +17,53 @@ const activeHelp = ref('')
 // 后端智能体地址：部署时用环境变量 VITE_API_BASE 指向真实后端
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000'
 
+// 真实事件案例：点击后只填入核查内容，不会自动提交
+const exampleCases = [
+  {
+    category: '食品谣言',
+    title: '塑料紫菜事件',
+    year: '2017 年',
+    claim: '网传市面上的紫菜是用废旧塑料袋制作的。',
+    impact: '相关视频传播后引发消费者担忧，部分紫菜企业受到退货和经营影响。',
+    question: '网传市面上的紫菜是用废旧塑料袋制作的，这是真的吗？'
+  },
+  {
+    category: '社会传闻',
+    title: '抢盐风波',
+    year: '2023 年',
+    claim: '网传日本排放核污染水后，海盐会受到污染，应该赶紧囤盐。',
+    impact: '相关说法传播后，部分地区出现集中购买食盐的现象。',
+    question: '日本排放核污染水后，海盐会受到污染，食盐需要大量囤积吗？'
+  },
+  {
+    category: '健康传言',
+    title: '双黄连事件',
+    year: '2020 年',
+    claim: '网传双黄连口服液可以抑制新冠病毒。',
+    impact: '相关消息传播后，出现公众连夜购买双黄连口服液的现象。体外研究结果不能直接证明对人体有效。',
+    question: '双黄连口服液可以预防或治疗新冠病毒感染吗？'
+  }
+]
+
+const selectExample = (example) => {
+  inputText.value = example.question
+  ElMessage.success(`已填入「${example.title}」案例，请点击开始核查`)
+}
+
+const isDark = ref(false)
+
+const applyTheme = (dark) => {
+  document.documentElement.classList.toggle('dark', dark)
+}
+
+const toggleTheme = () => {
+  isDark.value = !isDark.value
+  localStorage.setItem('factlens-theme', isDark.value ? 'dark' : 'light')
+  applyTheme(isDark.value)
+}
+
+
 // 后端返回的完整核查报告
-const report = ref(null)
 
 const conclusions = [
   {
@@ -59,6 +105,15 @@ const formatConclusion = (type) => {
 
 // 从浏览器本地读取历史记录
 onMounted(() => {
+  // 恢复用户上次选择的主题
+  try {
+    isDark.value = localStorage.getItem('factlens-theme') === 'dark'
+    applyTheme(isDark.value)
+  } catch {
+    isDark.value = false
+    applyTheme(false)
+  }
+
   try {
     const savedHistory = localStorage.getItem('factlens-history')
     if (savedHistory) {
@@ -216,7 +271,28 @@ ${listText(report.value?.against)}
 六、不确定因素
 ${listText(report.value?.uncertainties)}
 
-七、参考来源
+七、现实影响与相关事件
+${(() => {
+    const impact = report.value?.impact_analysis || {}
+    const events = Array.isArray(impact.historical_events) ? impact.historical_events : []
+    const risks = Array.isArray(impact.potential_impacts) ? impact.potential_impacts : []
+    const eventText = events.length
+      ? events.map((event, i) => [
+          `${i + 1}. ${event.title || '未命名事件'}`,
+          `发生时间：${event.date || '未提供'}`,
+          `事件经过：${event.description || '暂无'}`,
+          `实际影响：${event.impact || '暂无'}`,
+          `关联说明：${event.relation || '暂无'}`,
+          `来源：${(Array.isArray(event.sources) ? event.sources : []).map(source => source.title || source.url).join('；') || '暂无'}`
+        ].join('\\n')).join('\\n\\n')
+      : '暂未提供可核实的相关历史事件。'
+    const riskText = risks.length
+      ? risks.map((risk, i) => `${i + 1}. ${risk.title || '潜在影响'}：${risk.description || '暂无'} 来源：${(Array.isArray(risk.sources) ? risk.sources : []).map(source => source.title || source.url).join('；') || '暂无'}`).join('\\n')
+      : '暂未提供潜在影响分析。'
+    return `真实历史事件：\\n${eventText}\\n\\n现实生活中的潜在影响：\\n${riskText}\\n\\n补充说明：${impact.notice || '无'}`
+  })()}
+
+八、参考来源
 ${srcText}`
 })
 
@@ -227,6 +303,29 @@ const copyReport = async () => {
   } catch {
     ElMessage.error('复制失败，请检查浏览器剪贴板权限')
   }
+}
+
+// 将当前核查报告导出为 TXT 文件
+const downloadReport = () => {
+  if (!report.value) {
+    ElMessage.warning('暂无可下载的核查报告')
+    return
+  }
+
+  const content = `==== FactLens 信息核查报告 ====\n\n核查原文：\n${inputText.value}\n\n${reportText.value}`
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const date = new Date()
+  const dateString = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
+
+  link.href = url
+  link.download = `factlens-report-${dateString}.txt`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+  ElMessage.success('报告下载成功')
 }
 
 const recheckInfo = () => {
@@ -269,7 +368,12 @@ const recheckInfo = () => {
         <div class="breadcrumb">
           FactLens / {{ currentPage === 'home' ? '首页' : currentPage === 'history' ? '历史记录' : '项目介绍' }}
         </div>
-        <div class="topbar-tag">信息核查系统</div>
+        <div class="topbar-tools">
+          <div class="topbar-tag">信息核查系统</div>
+          <button class="theme-toggle" type="button" @click="toggleTheme" :aria-label="isDark ? '切换浅色主题' : '切换深色主题'">
+            {{ isDark ? '☀️' : '🌙' }}
+          </button>
+        </div>
       </header>
 
       <!-- 首页 -->
@@ -287,6 +391,30 @@ const recheckInfo = () => {
               <p>输入一段你想核实的文字内容</p>
             </div>
             <span class="step-label">01 / INPUT</span>
+          </div>
+
+          <div class="examples-area">
+            <div class="examples-heading">
+              <strong>真实事件案例</strong>
+              <span>选择一个曾引发关注的网络传言，填入输入框进行核查</span>
+            </div>
+            <div class="example-grid">
+              <button
+                v-for="example in exampleCases"
+                :key="example.title"
+                type="button"
+                class="example-card"
+                @click="selectExample(example)"
+                :disabled="isChecking"
+              >
+                <span class="example-category">{{ example.category }} · {{ example.year }}</span>
+                <strong>{{ example.title }}</strong>
+                <span class="example-claim">{{ example.claim }}</span>
+                <span class="example-impact">社会影响：{{ example.impact }}</span>
+                <span class="example-action">填入核查内容 →</span>
+              </button>
+            </div>
+            <p class="example-disclaimer">案例用于演示信息核查流程。事件影响描述为概括性介绍，具体结论请以核查到的可靠来源为准。</p>
           </div>
 
           <el-input
@@ -413,9 +541,82 @@ const recheckInfo = () => {
             </div>
           </div>
 
+          <!-- 现实影响与相关事件：由后端 impact_analysis 字段提供 -->
+          <div class="report-section impact-section">
+            <h3><span>07</span> 现实影响与相关事件</h3>
+            <template v-if="report?.impact_analysis">
+              <div class="impact-subsection">
+                <h4>真实历史事件</h4>
+                <div
+                  v-if="report.impact_analysis.historical_events?.length"
+                  class="impact-list"
+                >
+                  <article
+                    v-for="(event, i) in report.impact_analysis.historical_events"
+                    :key="`event-${i}`"
+                    class="impact-card"
+                  >
+                    <div class="impact-card-heading">
+                      <strong>{{ event.title || '未命名事件' }}</strong>
+                      <span v-if="event.date" class="impact-date">{{ event.date }}</span>
+                    </div>
+                    <p v-if="event.description"><b>事件经过：</b>{{ event.description }}</p>
+                    <p v-if="event.impact"><b>实际影响：</b>{{ event.impact }}</p>
+                    <p v-if="event.relation"><b>关联说明：</b>{{ event.relation }}</p>
+                    <div v-if="event.sources?.length" class="impact-sources">
+                      <a
+                        v-for="(source, j) in event.sources"
+                        :key="`event-source-${i}-${j}`"
+                        :href="source.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{{ source.title || source.url }}</a>
+                    </div>
+                  </article>
+                </div>
+                <p v-else class="impact-empty">暂未检索到有可靠来源支持的相关历史事件。</p>
+              </div>
+
+              <div class="impact-subsection">
+                <h4>现实生活中的潜在影响</h4>
+                <div
+                  v-if="report.impact_analysis.potential_impacts?.length"
+                  class="impact-list"
+                >
+                  <article
+                    v-for="(risk, i) in report.impact_analysis.potential_impacts"
+                    :key="`risk-${i}`"
+                    class="impact-card"
+                  >
+                    <strong>{{ risk.title || '潜在影响' }}</strong>
+                    <p>{{ risk.description || '暂无详细说明。' }}</p>
+                    <div v-if="risk.sources?.length" class="impact-sources">
+                      <a
+                        v-for="(source, j) in risk.sources"
+                        :key="`risk-source-${i}-${j}`"
+                        :href="source.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{{ source.title || source.url }}</a>
+                    </div>
+                  </article>
+                </div>
+                <p v-else class="impact-empty">暂未提供潜在影响分析。</p>
+              </div>
+
+              <p v-if="report.impact_analysis.notice" class="impact-notice">
+                {{ report.impact_analysis.notice }}
+              </p>
+            </template>
+            <div v-else class="impact-pending">
+              <strong>该模块已预留，等待后端数据接入</strong>
+              <p>后端完成相关事件检索与影响分析后，这里会展示真实事件、现实后果及可核实的来源。当前报告暂不包含这部分数据。</p>
+            </div>
+          </div>
+
           <!-- 参考来源 -->
           <div v-if="report?.sources && report.sources.length" class="report-section">
-            <h3><span>07</span> 参考来源（{{ report.sources.length }}）</h3>
+            <h3><span>08</span> 参考来源（{{ report.sources.length }}）</h3>
             <div class="source-list">
               <a
                 v-for="(s, i) in report.sources"
@@ -439,6 +640,9 @@ const recheckInfo = () => {
           </div>
 
           <div class="report-actions">
+            <el-button class="copy-button" @click="downloadReport" :disabled="!report">
+              下载 TXT 报告
+            </el-button>
             <el-button class="copy-button" @click="copyReport">
               复制核查报告
             </el-button>
@@ -1068,6 +1272,104 @@ h1 {
   color: #a17b6c;
 }
 
+.impact-section {
+  border-top: 1px solid #edf0eb;
+  padding-top: 22px;
+}
+
+.impact-subsection {
+  margin-top: 18px;
+}
+
+.impact-subsection h4 {
+  color: #506a59;
+  font-size: 13px;
+  margin: 0 0 11px;
+}
+
+.impact-list {
+  display: grid;
+  gap: 11px;
+}
+
+.impact-card {
+  background: #f8faf7;
+  border: 1px solid #e8eee8;
+  border-radius: 10px;
+  padding: 15px;
+}
+
+.impact-card-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.impact-card strong {
+  color: #3f5a49;
+  font-size: 13px;
+}
+
+.impact-date {
+  color: #8b9a8e;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.impact-card p {
+  margin-top: 9px;
+}
+
+.impact-card p b {
+  color: #586f5f;
+  font-weight: 600;
+}
+
+.impact-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.impact-sources a {
+  color: #26786b;
+  font-size: 12px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.impact-sources a:hover {
+  text-decoration: underline;
+}
+
+.impact-empty,
+.impact-pending {
+  background: #f8faf7;
+  border: 1px dashed #dce6dd;
+  border-radius: 9px;
+  padding: 13px 15px;
+  color: #829087;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.impact-pending strong {
+  color: #627b69;
+  font-size: 13px;
+}
+
+.impact-pending p {
+  margin-top: 6px;
+}
+
+.impact-notice {
+  margin-top: 13px !important;
+  color: #8b8062 !important;
+  font-size: 12px !important;
+}
+
 .report-notice {
   background: #f8f6ee;
   color: #9b8b66;
@@ -1354,6 +1656,282 @@ h1 {
   font-size: 11px;
   padding: 25px 20px 35px;
 }
+
+
+/* 顶部工具区与主题切换 */
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.theme-toggle {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #e5e9e3;
+  border-radius: 10px;
+  background: white;
+  cursor: pointer;
+  font-size: 17px;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.theme-toggle:hover {
+  background: #edf2ed;
+  transform: translateY(-1px);
+}
+
+/* 真实事件案例卡片 */
+.examples-area {
+  margin: 0 0 20px;
+}
+
+.examples-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.examples-heading strong {
+  color: #43584b;
+  font-size: 14px;
+}
+
+.examples-heading span,
+.example-disclaimer {
+  color: #929d94;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.example-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.example-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 15px;
+  border: 1px solid #e9eee8;
+  border-radius: 12px;
+  background: #fbfcfa;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s;
+}
+
+.example-card:hover:not(:disabled) {
+  border-color: #91aa99;
+  background: #f3f7f2;
+  transform: translateY(-2px);
+}
+
+.example-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.example-category {
+  color: #78917e;
+  font-size: 10px;
+}
+
+.example-card strong {
+  color: #405849;
+  font-size: 14px;
+}
+
+.example-claim,
+.example-impact {
+  color: #78867b;
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.example-impact {
+  color: #929b93;
+}
+
+.example-action {
+  margin-top: auto;
+  color: #557665;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.example-disclaimer {
+  margin: 10px 0 0;
+}
+
+/* 深色主题：通过根元素 dark 类统一覆盖页面主要区域 */
+html.dark body {
+  background: #171d19;
+  color: #dce5dd;
+}
+
+html.dark .topbar {
+  background: rgba(35, 45, 38, 0.94);
+  border-bottom-color: #354239;
+}
+
+html.dark .breadcrumb,
+html.dark .welcome-section p,
+html.dark .page-heading p,
+html.dark .card-heading p,
+html.dark .word-count,
+html.dark .report-time,
+html.dark .report-section p,
+html.dark .report-text,
+html.dark .evidence-list,
+html.dark .history-summary,
+html.dark .history-meta,
+html.dark .about-card > p,
+html.dark .feature-item p,
+html.dark .principle-item p,
+html.dark .examples-heading span,
+html.dark .example-disclaimer {
+  color: #aab8ad;
+}
+
+html.dark h1,
+html.dark .card-heading h2,
+html.dark .report-header h2,
+html.dark .about-card h2,
+html.dark .report-section h3,
+html.dark .feature-item h3,
+html.dark .principle-item h3,
+html.dark .history-title,
+html.dark .examples-heading strong,
+html.dark .example-card strong {
+  color: #dce8de;
+}
+
+html.dark .input-card,
+html.dark .report-card,
+html.dark .about-card,
+html.dark .empty-card,
+html.dark .history-item {
+  background: #232d26;
+  border-color: #39483d;
+  box-shadow: none;
+}
+
+html.dark .fact-input .el-textarea__inner,
+html.dark .example-card,
+html.dark .evidence-box,
+html.dark .source-item,
+html.dark .feature-item,
+html.dark .conclusion-explanation,
+html.dark .report-text {
+  background: #1c2620;
+  border-color: #3a4a3e;
+  color: #dce5dd;
+}
+
+html.dark .example-card:hover:not(:disabled) {
+  background: #29382d;
+  border-color: #789783;
+}
+
+html.dark .example-claim,
+html.dark .example-impact {
+  color: #b1beb4;
+}
+
+html.dark .example-action,
+html.dark .source-title,
+html.dark .history-summary strong {
+  color: #a7c4ad;
+}
+
+html.dark .fact-input .el-textarea__inner::placeholder {
+  color: #839187;
+}
+
+html.dark .clear-input-button.el-button,
+html.dark .copy-button.el-button,
+html.dark .clear-button.el-button,
+html.dark .delete-button.el-button,
+html.dark .theme-toggle {
+  background: #29362e;
+  border-color: #435447;
+  color: #c4d2c7;
+}
+
+html.dark .theme-toggle:hover,
+html.dark .clear-input-button.el-button:hover,
+html.dark .copy-button.el-button:hover {
+  background: #35463a;
+}
+
+html.dark .impact-card,
+html.dark .impact-empty,
+html.dark .impact-pending {
+  background: #1c2620;
+  border-color: #3a4a3e;
+  color: #aab8ad;
+}
+
+html.dark .impact-card strong,
+html.dark .impact-subsection h4,
+html.dark .impact-card p b,
+html.dark .impact-pending strong {
+  color: #c5d7c9;
+}
+
+html.dark .impact-sources a {
+  color: #8fc7b5;
+}
+
+html.dark .report-header,
+html.dark .report-actions,
+html.dark .input-tip {
+  border-color: #39483d;
+}
+
+html.dark .input-tip,
+html.dark .empty-hint,
+html.dark .empty-card p,
+html.dark .footer {
+  color: #89988d;
+}
+
+html.dark .source-domain {
+  background: #334238;
+  color: #b4c5b8;
+}
+
+html.dark .report-notice {
+  background: #393629;
+  color: #d2c18d;
+}
+
+html.dark .history-search .el-input__wrapper {
+  background: #1c2620;
+  box-shadow: 0 0 0 1px #435447 inset;
+}
+
+html.dark .history-search .el-input__inner {
+  color: #dce5dd;
+}
+
+html.dark .empty-card h3 {
+  color: #dce8de;
+}
+
+@media (max-width: 950px) {
+  .example-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 @media (max-width: 800px) {
   .sidebar {
