@@ -7,7 +7,7 @@
 import re
 import datetime
 
-from . import llm, searcher
+from . import llm, searcher, impact
 
 # 四种结论类型（与前端一致）
 TYPE_MAP = {
@@ -156,4 +156,5 @@ def check(text: str) -> dict:
         "sources": all_sources,
         "checked_at": _now(),
         "used_llm": llm.available(),
+        "impact_analysis": impact.build(text, judgment, all_sources, llm.available()),
     }
