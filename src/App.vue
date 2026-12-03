@@ -3,6 +3,8 @@
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 
+const API_BASE = import.meta.env.VITE_API_BASE || 'https://factlens.pythonanywhere.com'
+
 const currentPage = ref('home')
 const inputText = ref('')
 const showResult = ref(false)
@@ -13,11 +15,8 @@ const reportTime = ref('')
 const historyKeyword = ref('')
 const reportCard = ref(null)
 const activeHelp = ref('')
+const isDark = ref(false)
 
-// 后端智能体地址：部署时用环境变量 VITE_API_BASE 指向真实后端
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000'
-
-// 真实事件案例：点击后只填入核查内容，不会自动提交
 const exampleCases = [
   {
     category: '食品谣言',
@@ -40,30 +39,10 @@ const exampleCases = [
     title: '双黄连事件',
     year: '2020 年',
     claim: '网传双黄连口服液可以抑制新冠病毒。',
-    impact: '相关消息传播后，出现公众连夜购买双黄连口服液的现象。体外研究结果不能直接证明对人体有效。',
+    impact: '相关消息传播后，出现公众连夜购买双黄连口服液的现象。',
     question: '双黄连口服液可以预防或治疗新冠病毒感染吗？'
   }
 ]
-
-const selectExample = (example) => {
-  inputText.value = example.question
-  ElMessage.success(`已填入「${example.title}」案例，请点击开始核查`)
-}
-
-const isDark = ref(false)
-
-const applyTheme = (dark) => {
-  document.documentElement.classList.toggle('dark', dark)
-}
-
-const toggleTheme = () => {
-  isDark.value = !isDark.value
-  localStorage.setItem('factlens-theme', isDark.value ? 'dark' : 'light')
-  applyTheme(isDark.value)
-}
-
-
-// 后端返回的完整核查报告
 
 const conclusions = [
   {
@@ -95,7 +74,7 @@ const filteredHistory = computed(() => {
   if (!keyword) return historyList.value
 
   return historyList.value.filter(item =>
-    item.content.toLowerCase().includes(keyword)
+    String(item.content || '').toLowerCase().includes(keyword)
   )
 })
 
@@ -103,31 +82,37 @@ const formatConclusion = (type) => {
   return conclusions.find(item => item.type === type)?.label || '暂无法核实'
 }
 
-// 从浏览器本地读取历史记录
-onMounted(() => {
-  // 恢复用户上次选择的主题
-  try {
-    isDark.value = localStorage.getItem('factlens-theme') === 'dark'
-    applyTheme(isDark.value)
-  } catch {
-    isDark.value = false
-    applyTheme(false)
-  }
+const selectExample = (example) => {
+  inputText.value = example.question
+  ElMessage.success(`已填入「${example.title}」案例，请点击开始核查`)
+}
 
+const applyTheme = (dark) => {
+  document.documentElement.classList.toggle('dark', dark)
+}
+
+const toggleTheme = () => {
+  isDark.value = !isDark.value
+  localStorage.setItem('factlens-theme', isDark.value ? 'dark' : 'light')
+  applyTheme(isDark.value)
+}
+
+onMounted(() => {
   try {
     const savedHistory = localStorage.getItem('factlens-history')
     if (savedHistory) {
       const parsed = JSON.parse(savedHistory)
-      if (Array.isArray(parsed)) {
-        historyList.value = parsed
-      }
+      if (Array.isArray(parsed)) historyList.value = parsed
     }
+
+    const savedTheme = localStorage.getItem('factlens-theme')
+    isDark.value = savedTheme === 'dark'
+    applyTheme(isDark.value)
   } catch {
-    ElMessage.error('历史记录读取失败')
+    ElMessage.error('本地数据读取失败')
   }
 })
 
-// 历史记录发生变化时自动保存
 watch(
   historyList,
   (newList) => {
@@ -140,11 +125,12 @@ watch(
   { deep: true }
 )
 
-// 开始核查（真正调用后端智能体 /api/check）
 const checkInfo = async (fromHistory = false) => {
   if (isChecking.value) return
 
-  if (!inputText.value.trim()) {
+  const text = inputText.value.trim()
+
+  if (!text) {
     ElMessage.warning('请先输入需要核查的信息')
     return
   }
@@ -155,7 +141,7 @@ const checkInfo = async (fromHistory = false) => {
     const resp = await fetch(`${API_BASE}/api/check`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: inputText.value.trim() })
+      body: JSON.stringify({ text })
     })
 
     if (!resp.ok) {
@@ -164,17 +150,17 @@ const checkInfo = async (fromHistory = false) => {
     }
 
     const data = await resp.json()
+
     report.value = data
     currentConclusion.value = data.conclusion_type || 'unknown'
-    activeHelp.value = ''
-
     reportTime.value = data.checked_at || new Date().toLocaleString('zh-CN')
+    activeHelp.value = ''
 
     if (!fromHistory) {
       historyList.value.unshift({
         id: Date.now(),
-        content: inputText.value.trim(),
-        conclusion: data.conclusion || '暂无法核实',
+        content: text,
+        conclusion: data.conclusion || formatConclusion(currentConclusion.value),
         time: reportTime.value
       })
     }
@@ -183,7 +169,6 @@ const checkInfo = async (fromHistory = false) => {
     currentPage.value = 'home'
 
     await nextTick()
-
     reportCard.value?.scrollIntoView({
       behavior: 'smooth',
       block: 'start'
@@ -192,7 +177,7 @@ const checkInfo = async (fromHistory = false) => {
     ElMessage.success('核查完成')
   } catch (error) {
     console.error('核查过程发生错误：', error)
-    ElMessage.error('核查过程中出现错误，请重试')
+    ElMessage.error(error.message || '核查过程中出现错误，请重试')
   } finally {
     isChecking.value = false
   }
@@ -204,17 +189,11 @@ const openHistory = async (item) => {
   reportTime.value = item.time
   activeHelp.value = ''
   report.value = null
-  showResult.value = true
+  showResult.value = false
   currentPage.value = 'home'
 
-  await nextTick()
-  reportCard.value?.scrollIntoView({
-    behavior: 'smooth',
-    block: 'start'
-  })
-
-  // 重新核查该条历史内容
-  checkInfo(true)
+  // 从历史记录重新调用后端，获取完整报告
+  await checkInfo(true)
 }
 
 const deleteHistory = (id) => {
@@ -223,7 +202,7 @@ const deleteHistory = (id) => {
 }
 
 const clearHistory = () => {
-  if (historyList.value.length === 0) return
+  if (!historyList.value.length) return
 
   if (confirm('确定要清空全部历史记录吗？此操作无法恢复。')) {
     historyList.value = []
@@ -240,18 +219,38 @@ const toggleHelp = (type) => {
   activeHelp.value = activeHelp.value === type ? '' : type
 }
 
-// 生成可复制的报告文字
-const reportText = computed(() => {
-  const conclusion = formatConclusion(currentConclusion.value)
+// 兼容字符串和对象两种证据数据格式
+const formatItems = (arr) => {
+  if (!Array.isArray(arr) || !arr.length) return '暂无。'
 
-  const listText = (arr) => Array.isArray(arr) && arr.length ? arr.map((x, i) => `${i + 1}. ${x}`).join('\n') : '暂无。'
-  const srcText = Array.isArray(report.value?.sources) && report.value.sources.length
-    ? report.value.sources.map((s, i) => `${i + 1}. ${s.title || s.url}  ${s.url}`).join('\n')
+  return arr.map((item, i) => {
+    if (typeof item === 'string') return `${i + 1}. ${item}`
+
+    return `${i + 1}. ${item.title || '相关信息'}：${
+      item.detail || item.description || item.content || '暂无详细说明'
+    }`
+  }).join('\n')
+}
+
+// 获取现实影响分析数据
+const impactAnalysis = computed(() => {
+  return report.value?.impact_analysis || {}
+})
+
+const reportText = computed(() => {
+  const impact = impactAnalysis.value
+
+  const sources = Array.isArray(report.value?.sources)
+    ? report.value.sources
+    : []
+
+  const sourceText = sources.length
+    ? sources.map((s, i) => `${i + 1}. ${s.title || s.url || '参考来源'} ${s.url || ''}`).join('\n')
     : '暂无。'
 
   return `FactLens 信息核查报告
 核查时间：${reportTime.value}
-核查结论：${conclusion}
+核查结论：${formatConclusion(currentConclusion.value)}
 
 一、核查内容
 ${inputText.value}
@@ -263,37 +262,27 @@ ${report.value?.summary || '暂无。'}
 ${report.value?.reason || '暂无。'}
 
 四、支持证据
-${listText(report.value?.support)}
+${formatItems(report.value?.support)}
 
 五、反驳证据
-${listText(report.value?.against)}
+${formatItems(report.value?.against)}
 
 六、不确定因素
-${listText(report.value?.uncertainties)}
+${formatItems(report.value?.uncertainties)}
 
 七、现实影响与相关事件
-${(() => {
-    const impact = report.value?.impact_analysis || {}
-    const events = Array.isArray(impact.historical_events) ? impact.historical_events : []
-    const risks = Array.isArray(impact.potential_impacts) ? impact.potential_impacts : []
-    const eventText = events.length
-      ? events.map((event, i) => [
-          `${i + 1}. ${event.title || '未命名事件'}`,
-          `发生时间：${event.date || '未提供'}`,
-          `事件经过：${event.description || '暂无'}`,
-          `实际影响：${event.impact || '暂无'}`,
-          `关联说明：${event.relation || '暂无'}`,
-          `来源：${(Array.isArray(event.sources) ? event.sources : []).map(source => source.title || source.url).join('；') || '暂无'}`
-        ].join('\\n')).join('\\n\\n')
-      : '暂未提供可核实的相关历史事件。'
-    const riskText = risks.length
-      ? risks.map((risk, i) => `${i + 1}. ${risk.title || '潜在影响'}：${risk.description || '暂无'} 来源：${(Array.isArray(risk.sources) ? risk.sources : []).map(source => source.title || source.url).join('；') || '暂无'}`).join('\\n')
-      : '暂未提供潜在影响分析。'
-    return `真实历史事件：\\n${eventText}\\n\\n现实生活中的潜在影响：\\n${riskText}\\n\\n补充说明：${impact.notice || '无'}`
-  })()}
+
+历史相关事件：
+${formatItems(impact.historical_events)}
+
+潜在影响：
+${formatItems(impact.potential_impacts)}
+
+补充说明：
+${impact.notice || '暂无补充说明。'}
 
 八、参考来源
-${srcText}`
+${sourceText}`
 })
 
 const copyReport = async () => {
@@ -305,15 +294,16 @@ const copyReport = async () => {
   }
 }
 
-// 将当前核查报告导出为 TXT 文件
 const downloadReport = () => {
   if (!report.value) {
     ElMessage.warning('暂无可下载的核查报告')
     return
   }
 
-  const content = `==== FactLens 信息核查报告 ====\n\n核查原文：\n${inputText.value}\n\n${reportText.value}`
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const blob = new Blob([reportText.value], {
+    type: 'text/plain;charset=utf-8'
+  })
+
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   const date = new Date()
@@ -325,6 +315,7 @@ const downloadReport = () => {
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+
   ElMessage.success('报告下载成功')
 }
 
@@ -343,15 +334,27 @@ const recheckInfo = () => {
 
       <div class="nav-title">工作空间</div>
 
-      <button class="nav-item" :class="{ active: currentPage === 'home' }" @click="currentPage = 'home'">
+      <button
+        class="nav-item"
+        :class="{ active: currentPage === 'home' }"
+        @click="currentPage = 'home'"
+      >
         <span class="nav-icon">⌂</span> 首页
       </button>
 
-      <button class="nav-item" :class="{ active: currentPage === 'history' }" @click="currentPage = 'history'">
+      <button
+        class="nav-item"
+        :class="{ active: currentPage === 'history' }"
+        @click="currentPage = 'history'"
+      >
         <span class="nav-icon">◷</span> 历史记录
       </button>
 
-      <button class="nav-item" :class="{ active: currentPage === 'about' }" @click="currentPage = 'about'">
+      <button
+        class="nav-item"
+        :class="{ active: currentPage === 'about' }"
+        @click="currentPage = 'about'"
+      >
         <span class="nav-icon">ⓘ</span> 项目介绍
       </button>
 
@@ -368,9 +371,15 @@ const recheckInfo = () => {
         <div class="breadcrumb">
           FactLens / {{ currentPage === 'home' ? '首页' : currentPage === 'history' ? '历史记录' : '项目介绍' }}
         </div>
+
         <div class="topbar-tools">
           <div class="topbar-tag">信息核查系统</div>
-          <button class="theme-toggle" type="button" @click="toggleTheme" :aria-label="isDark ? '切换浅色主题' : '切换深色主题'">
+          <button
+            class="theme-toggle"
+            type="button"
+            @click="toggleTheme"
+            :aria-label="isDark ? '切换浅色主题' : '切换深色主题'"
+          >
             {{ isDark ? '☀️' : '🌙' }}
           </button>
         </div>
@@ -398,6 +407,7 @@ const recheckInfo = () => {
               <strong>真实事件案例</strong>
               <span>选择一个曾引发关注的网络传言，填入输入框进行核查</span>
             </div>
+
             <div class="example-grid">
               <button
                 v-for="example in exampleCases"
@@ -414,7 +424,10 @@ const recheckInfo = () => {
                 <span class="example-action">填入核查内容 →</span>
               </button>
             </div>
-            <p class="example-disclaimer">案例用于演示信息核查流程。事件影响描述为概括性介绍，具体结论请以核查到的可靠来源为准。</p>
+
+            <p class="example-disclaimer">
+              案例用于演示信息核查流程。事件影响描述为概括性介绍，具体结论请以核查到的可靠来源为准。
+            </p>
           </div>
 
           <el-input
@@ -431,6 +444,7 @@ const recheckInfo = () => {
 
           <div class="input-footer">
             <span class="word-count">请尽量提供完整的信息</span>
+
             <div class="input-actions">
               <el-button
                 class="clear-input-button"
@@ -472,7 +486,6 @@ const recheckInfo = () => {
             </span>
           </div>
 
-          <!-- 四种结论说明 -->
           <div class="conclusion-guide">
             <button
               v-for="item in conclusions"
@@ -490,7 +503,7 @@ const recheckInfo = () => {
 
           <div v-if="activeHelp" class="conclusion-explanation">
             <strong>{{ formatConclusion(activeHelp) }}</strong>
-            <p>{{ conclusions.find(item => item.type === activeHelp).description }}</p>
+            <p>{{ conclusions.find(item => item.type === activeHelp)?.description }}</p>
           </div>
 
           <div class="report-section">
@@ -512,8 +525,10 @@ const recheckInfo = () => {
             <h3><span>04</span> 支持证据</h3>
             <div class="evidence-box">
               <span class="evidence-label support">支持信息</span>
-              <ul v-if="report?.support && report.support.length" class="evidence-list">
-                <li v-for="(item, i) in report.support" :key="i">{{ item }}</li>
+              <ul v-if="report?.support?.length" class="evidence-list">
+                <li v-for="(item, i) in report.support" :key="i">
+                  {{ typeof item === 'string' ? item : item.detail || item.description || item.title }}
+                </li>
               </ul>
               <p v-else>暂无。</p>
             </div>
@@ -523,8 +538,10 @@ const recheckInfo = () => {
             <h3><span>05</span> 反驳证据</h3>
             <div class="evidence-box">
               <span class="evidence-label oppose">反驳信息</span>
-              <ul v-if="report?.against && report.against.length" class="evidence-list">
-                <li v-for="(item, i) in report.against" :key="i">{{ item }}</li>
+              <ul v-if="report?.against?.length" class="evidence-list">
+                <li v-for="(item, i) in report.against" :key="i">
+                  {{ typeof item === 'string' ? item : item.detail || item.description || item.title }}
+                </li>
               </ul>
               <p v-else>暂无。</p>
             </div>
@@ -534,89 +551,80 @@ const recheckInfo = () => {
             <h3><span>06</span> 不确定因素</h3>
             <div class="evidence-box">
               <span class="evidence-label oppose">需进一步核实</span>
-              <ul v-if="report?.uncertainties && report.uncertainties.length" class="evidence-list">
-                <li v-for="(item, i) in report.uncertainties" :key="i">{{ item }}</li>
+              <ul v-if="report?.uncertainties?.length" class="evidence-list">
+                <li v-for="(item, i) in report.uncertainties" :key="i">
+                  {{ typeof item === 'string' ? item : item.detail || item.description || item.title }}
+                </li>
               </ul>
               <p v-else>暂无。</p>
             </div>
           </div>
 
-          <!-- 现实影响与相关事件：由后端 impact_analysis 字段提供 -->
+          <!-- 新增：现实影响与相关事件 -->
           <div class="report-section impact-section">
             <h3><span>07</span> 现实影响与相关事件</h3>
-            <template v-if="report?.impact_analysis">
-              <div class="impact-subsection">
-                <h4>真实历史事件</h4>
+
+            <div class="impact-subsection">
+              <h4>历史相关事件</h4>
+
+              <div
+                v-if="impactAnalysis.historical_events?.length"
+                class="impact-list"
+              >
                 <div
-                  v-if="report.impact_analysis.historical_events?.length"
-                  class="impact-list"
+                  v-for="(item, i) in impactAnalysis.historical_events"
+                  :key="'event-' + i"
+                  class="impact-item"
                 >
-                  <article
-                    v-for="(event, i) in report.impact_analysis.historical_events"
-                    :key="`event-${i}`"
-                    class="impact-card"
-                  >
-                    <div class="impact-card-heading">
-                      <strong>{{ event.title || '未命名事件' }}</strong>
-                      <span v-if="event.date" class="impact-date">{{ event.date }}</span>
-                    </div>
-                    <p v-if="event.description"><b>事件经过：</b>{{ event.description }}</p>
-                    <p v-if="event.impact"><b>实际影响：</b>{{ event.impact }}</p>
-                    <p v-if="event.relation"><b>关联说明：</b>{{ event.relation }}</p>
-                    <div v-if="event.sources?.length" class="impact-sources">
-                      <a
-                        v-for="(source, j) in event.sources"
-                        :key="`event-source-${i}-${j}`"
-                        :href="source.url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >{{ source.title || source.url }}</a>
-                    </div>
-                  </article>
+                  <strong>
+                    {{ typeof item === 'string' ? item : item.title || '相关事件' }}
+                  </strong>
+                  <p v-if="typeof item === 'object'">
+                    {{ item.detail || item.description || item.content || '暂无详细说明。' }}
+                  </p>
                 </div>
-                <p v-else class="impact-empty">暂未检索到有可靠来源支持的相关历史事件。</p>
               </div>
 
-              <div class="impact-subsection">
-                <h4>现实生活中的潜在影响</h4>
-                <div
-                  v-if="report.impact_analysis.potential_impacts?.length"
-                  class="impact-list"
-                >
-                  <article
-                    v-for="(risk, i) in report.impact_analysis.potential_impacts"
-                    :key="`risk-${i}`"
-                    class="impact-card"
-                  >
-                    <strong>{{ risk.title || '潜在影响' }}</strong>
-                    <p>{{ risk.description || '暂无详细说明。' }}</p>
-                    <div v-if="risk.sources?.length" class="impact-sources">
-                      <a
-                        v-for="(source, j) in risk.sources"
-                        :key="`risk-source-${i}-${j}`"
-                        :href="source.url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >{{ source.title || source.url }}</a>
-                    </div>
-                  </article>
-                </div>
-                <p v-else class="impact-empty">暂未提供潜在影响分析。</p>
-              </div>
-
-              <p v-if="report.impact_analysis.notice" class="impact-notice">
-                {{ report.impact_analysis.notice }}
+              <p v-else class="impact-empty">
+                暂未检索到有充分资料支持的相关历史事件。
               </p>
-            </template>
-            <div v-else class="impact-pending">
-              <strong>该模块已预留，等待后端数据接入</strong>
-              <p>后端完成相关事件检索与影响分析后，这里会展示真实事件、现实后果及可核实的来源。当前报告暂不包含这部分数据。</p>
+            </div>
+
+            <div class="impact-subsection">
+              <h4>潜在影响</h4>
+
+              <div
+                v-if="impactAnalysis.potential_impacts?.length"
+                class="impact-list"
+              >
+                <div
+                  v-for="(item, i) in impactAnalysis.potential_impacts"
+                  :key="'impact-' + i"
+                  class="impact-item"
+                >
+                  <strong>
+                    {{ typeof item === 'string' ? item : item.title || '潜在影响' }}
+                  </strong>
+                  <p v-if="typeof item === 'object'">
+                    {{ item.detail || item.description || item.content || '暂无详细说明。' }}
+                  </p>
+                </div>
+              </div>
+
+              <p v-else class="impact-empty">
+                暂无足够资料说明可能产生的现实影响。
+              </p>
+            </div>
+
+            <div v-if="impactAnalysis.notice" class="impact-notice">
+              {{ impactAnalysis.notice }}
             </div>
           </div>
 
           <!-- 参考来源 -->
-          <div v-if="report?.sources && report.sources.length" class="report-section">
+          <div v-if="report?.sources?.length" class="report-section">
             <h3><span>08</span> 参考来源（{{ report.sources.length }}）</h3>
+
             <div class="source-list">
               <a
                 v-for="(s, i) in report.sources"
@@ -627,7 +635,7 @@ const recheckInfo = () => {
                 rel="noopener noreferrer"
               >
                 <span class="source-title">{{ s.title || s.url }}</span>
-                <span class="source-domain">{{ s.domain }}</span>
+                <span class="source-domain">{{ s.domain || '' }}</span>
               </a>
             </div>
           </div>
@@ -635,6 +643,7 @@ const recheckInfo = () => {
           <div class="report-notice" v-if="report?.used_llm === false">
             当前未配置大模型 key，结论为启发式保守判定，仅供参考；配置大模型后核查将更准确。
           </div>
+
           <div class="report-notice" v-else-if="report?.used_llm">
             结论由 AI 依据检索到的公开来源生成，仅供参考，不构成绝对事实判断。
           </div>
@@ -643,9 +652,11 @@ const recheckInfo = () => {
             <el-button class="copy-button" @click="downloadReport" :disabled="!report">
               下载 TXT 报告
             </el-button>
-            <el-button class="copy-button" @click="copyReport">
+
+            <el-button class="copy-button" @click="copyReport" :disabled="!report">
               复制核查报告
             </el-button>
+
             <el-button
               type="primary"
               class="primary-button"
@@ -672,13 +683,18 @@ const recheckInfo = () => {
             <h1>历史记录</h1>
             <p>查看你之前提交过的信息。</p>
           </div>
-          <el-button v-if="historyList.length > 0" class="clear-button" @click="clearHistory">
+
+          <el-button
+            v-if="historyList.length > 0"
+            class="clear-button"
+            @click="clearHistory"
+          >
             清空记录
           </el-button>
         </div>
 
         <div class="history-summary">
-          <span>共保存 <strong>{{ historyList.length }}</strong> 条核查记录</span>
+          共保存 <strong>{{ historyList.length }}</strong> 条核查记录
         </div>
 
         <div v-if="historyList.length > 0" class="history-search">
@@ -690,7 +706,11 @@ const recheckInfo = () => {
         </div>
 
         <div v-if="filteredHistory.length > 0" class="history-list">
-          <div v-for="item in filteredHistory" :key="item.id" class="history-item">
+          <div
+            v-for="item in filteredHistory"
+            :key="item.id"
+            class="history-item"
+          >
             <div class="history-main" @click="openHistory(item)">
               <div class="history-title">{{ item.content }}</div>
               <div class="history-meta">
@@ -698,7 +718,13 @@ const recheckInfo = () => {
                 <span class="history-status">{{ item.conclusion }}</span>
               </div>
             </div>
-            <el-button class="delete-button" @click="deleteHistory(item.id)">删除</el-button>
+
+            <el-button
+              class="delete-button"
+              @click="deleteHistory(item.id)"
+            >
+              删除
+            </el-button>
           </div>
         </div>
 
@@ -713,7 +739,9 @@ const recheckInfo = () => {
           <div class="empty-icon">◷</div>
           <h3>暂时没有历史记录</h3>
           <p>完成一次信息核查后，记录会显示在这里。</p>
-          <el-button type="primary" plain @click="currentPage = 'home'">去核查信息</el-button>
+          <el-button type="primary" plain @click="currentPage = 'home'">
+            去核查信息
+          </el-button>
         </div>
       </section>
 
@@ -743,16 +771,19 @@ const recheckInfo = () => {
               <h3>信息输入</h3>
               <p>支持用户输入需要核查的文字信息。</p>
             </div>
+
             <div class="feature-item">
               <div class="feature-icon">02</div>
               <h3>智能分析</h3>
               <p>提取信息中的核心主张，分析主要内容。</p>
             </div>
+
             <div class="feature-item">
               <div class="feature-icon">03</div>
               <h3>证据检索</h3>
               <p>从外部资料中寻找相关证据和信息来源。</p>
             </div>
+
             <div class="feature-item">
               <div class="feature-icon">04</div>
               <h3>报告生成</h3>
@@ -771,6 +802,7 @@ const recheckInfo = () => {
                 <p>判断信息时，应当结合可靠来源和实际证据。</p>
               </div>
             </div>
+
             <div class="principle-item">
               <span>02</span>
               <div>
@@ -778,6 +810,7 @@ const recheckInfo = () => {
                 <p>不根据个人观点或片面信息直接下结论。</p>
               </div>
             </div>
+
             <div class="principle-item">
               <span>03</span>
               <div>
@@ -929,12 +962,32 @@ textarea {
   font-size: 13px;
 }
 
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .topbar-tag {
   font-size: 12px;
   color: #688071;
   background: #edf2ed;
   padding: 7px 13px;
   border-radius: 20px;
+}
+
+.theme-toggle {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #e5e9e3;
+  border-radius: 10px;
+  background: white;
+  cursor: pointer;
+  font-size: 17px;
+}
+
+.theme-toggle:hover {
+  background: #edf2ed;
 }
 
 .page-content {
@@ -1008,6 +1061,94 @@ h1 {
   color: #9aaa9e;
 }
 
+.examples-area {
+  margin: 0 0 20px;
+}
+
+.examples-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.examples-heading strong {
+  color: #43584b;
+  font-size: 14px;
+}
+
+.examples-heading span,
+.example-disclaimer {
+  color: #929d94;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.example-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.example-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 15px;
+  border: 1px solid #e9eee8;
+  border-radius: 12px;
+  background: #fbfcfa;
+  text-align: left;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.example-card:hover:not(:disabled) {
+  border-color: #91aa99;
+  background: #f3f7f2;
+  transform: translateY(-2px);
+}
+
+.example-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.example-category {
+  color: #78917e;
+  font-size: 10px;
+}
+
+.example-card strong {
+  color: #405849;
+  font-size: 14px;
+}
+
+.example-claim,
+.example-impact {
+  color: #78867b;
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.example-impact {
+  color: #929b93;
+}
+
+.example-action {
+  margin-top: auto;
+  color: #557665;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.example-disclaimer {
+  margin: 10px 0 0;
+}
+
 .fact-input .el-textarea__inner {
   background: #fbfbf9;
   border: 1px solid #e7e9e3;
@@ -1073,12 +1214,6 @@ h1 {
 .primary-button.el-button:hover {
   background: #405f4e;
   border-color: #405f4e;
-}
-
-.primary-button.el-button.is-loading {
-  background: #718b7b;
-  border-color: #718b7b;
-  opacity: 0.85;
 }
 
 .input-tip {
@@ -1231,7 +1366,7 @@ h1 {
   margin-right: 10px;
 }
 
-.report-section p,
+.report-section > p,
 .report-text {
   color: #77847a;
   font-size: 13px;
@@ -1272,113 +1407,6 @@ h1 {
   color: #a17b6c;
 }
 
-.impact-section {
-  border-top: 1px solid #edf0eb;
-  padding-top: 22px;
-}
-
-.impact-subsection {
-  margin-top: 18px;
-}
-
-.impact-subsection h4 {
-  color: #506a59;
-  font-size: 13px;
-  margin: 0 0 11px;
-}
-
-.impact-list {
-  display: grid;
-  gap: 11px;
-}
-
-.impact-card {
-  background: #f8faf7;
-  border: 1px solid #e8eee8;
-  border-radius: 10px;
-  padding: 15px;
-}
-
-.impact-card-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.impact-card strong {
-  color: #3f5a49;
-  font-size: 13px;
-}
-
-.impact-date {
-  color: #8b9a8e;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.impact-card p {
-  margin-top: 9px;
-}
-
-.impact-card p b {
-  color: #586f5f;
-  font-weight: 600;
-}
-
-.impact-sources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-top: 10px;
-}
-
-.impact-sources a {
-  color: #26786b;
-  font-size: 12px;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.impact-sources a:hover {
-  text-decoration: underline;
-}
-
-.impact-empty,
-.impact-pending {
-  background: #f8faf7;
-  border: 1px dashed #dce6dd;
-  border-radius: 9px;
-  padding: 13px 15px;
-  color: #829087;
-  font-size: 12px;
-  line-height: 1.8;
-}
-
-.impact-pending strong {
-  color: #627b69;
-  font-size: 13px;
-}
-
-.impact-pending p {
-  margin-top: 6px;
-}
-
-.impact-notice {
-  margin-top: 13px !important;
-  color: #8b8062 !important;
-  font-size: 12px !important;
-}
-
-.report-notice {
-  background: #f8f6ee;
-  color: #9b8b66;
-  border-radius: 8px;
-  padding: 13px 15px;
-  font-size: 12px;
-  line-height: 1.7;
-}
-
 .evidence-list {
   margin: 0;
   padding-left: 18px;
@@ -1389,6 +1417,59 @@ h1 {
 
 .evidence-list li {
   margin-bottom: 4px;
+}
+
+.impact-subsection {
+  margin-bottom: 18px;
+}
+
+.impact-subsection h4 {
+  color: #526b5a;
+  font-size: 13px;
+  margin: 0 0 10px;
+}
+
+.impact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.impact-item {
+  padding: 14px 16px;
+  background: #f8faf7;
+  border: 1px solid #e9eee8;
+  border-radius: 9px;
+}
+
+.impact-item strong {
+  display: block;
+  color: #4b6553;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.impact-item p {
+  color: #78857b;
+  font-size: 12px;
+  line-height: 1.8;
+  margin: 0;
+}
+
+.impact-empty {
+  color: #929d94;
+  font-size: 12px;
+  line-height: 1.8;
+  margin: 0;
+}
+
+.impact-notice {
+  padding: 12px 15px;
+  border-radius: 8px;
+  background: #f8f6ee;
+  color: #9b8b66;
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .source-list {
@@ -1428,6 +1509,16 @@ h1 {
   background: #eef2ee;
   padding: 3px 8px;
   border-radius: 5px;
+}
+
+.report-notice {
+  background: #f8f6ee;
+  color: #9b8b66;
+  border-radius: 8px;
+  padding: 13px 15px;
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 12px;
 }
 
 .report-actions {
@@ -1657,120 +1748,7 @@ h1 {
   padding: 25px 20px 35px;
 }
 
-
-/* 顶部工具区与主题切换 */
-.topbar-tools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.theme-toggle {
-  width: 36px;
-  height: 36px;
-  border: 1px solid #e5e9e3;
-  border-radius: 10px;
-  background: white;
-  cursor: pointer;
-  font-size: 17px;
-  transition: background 0.2s, transform 0.2s;
-}
-
-.theme-toggle:hover {
-  background: #edf2ed;
-  transform: translateY(-1px);
-}
-
-/* 真实事件案例卡片 */
-.examples-area {
-  margin: 0 0 20px;
-}
-
-.examples-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-bottom: 12px;
-}
-
-.examples-heading strong {
-  color: #43584b;
-  font-size: 14px;
-}
-
-.examples-heading span,
-.example-disclaimer {
-  color: #929d94;
-  font-size: 11px;
-  line-height: 1.7;
-}
-
-.example-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.example-card {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 15px;
-  border: 1px solid #e9eee8;
-  border-radius: 12px;
-  background: #fbfcfa;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.2s, background 0.2s, transform 0.2s;
-}
-
-.example-card:hover:not(:disabled) {
-  border-color: #91aa99;
-  background: #f3f7f2;
-  transform: translateY(-2px);
-}
-
-.example-card:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.example-category {
-  color: #78917e;
-  font-size: 10px;
-}
-
-.example-card strong {
-  color: #405849;
-  font-size: 14px;
-}
-
-.example-claim,
-.example-impact {
-  color: #78867b;
-  font-size: 11px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-
-.example-impact {
-  color: #929b93;
-}
-
-.example-action {
-  margin-top: auto;
-  color: #557665;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.example-disclaimer {
-  margin: 10px 0 0;
-}
-
-/* 深色主题：通过根元素 dark 类统一覆盖页面主要区域 */
+/* 深色主题 */
 html.dark body {
   background: #171d19;
   color: #dce5dd;
@@ -1787,7 +1765,7 @@ html.dark .page-heading p,
 html.dark .card-heading p,
 html.dark .word-count,
 html.dark .report-time,
-html.dark .report-section p,
+html.dark .report-section > p,
 html.dark .report-text,
 html.dark .evidence-list,
 html.dark .history-summary,
@@ -1829,7 +1807,8 @@ html.dark .evidence-box,
 html.dark .source-item,
 html.dark .feature-item,
 html.dark .conclusion-explanation,
-html.dark .report-text {
+html.dark .report-text,
+html.dark .impact-item {
   background: #1c2620;
   border-color: #3a4a3e;
   color: #dce5dd;
@@ -1841,7 +1820,9 @@ html.dark .example-card:hover:not(:disabled) {
 }
 
 html.dark .example-claim,
-html.dark .example-impact {
+html.dark .example-impact,
+html.dark .impact-item p,
+html.dark .impact-empty {
   color: #b1beb4;
 }
 
@@ -1871,25 +1852,6 @@ html.dark .copy-button.el-button:hover {
   background: #35463a;
 }
 
-html.dark .impact-card,
-html.dark .impact-empty,
-html.dark .impact-pending {
-  background: #1c2620;
-  border-color: #3a4a3e;
-  color: #aab8ad;
-}
-
-html.dark .impact-card strong,
-html.dark .impact-subsection h4,
-html.dark .impact-card p b,
-html.dark .impact-pending strong {
-  color: #c5d7c9;
-}
-
-html.dark .impact-sources a {
-  color: #8fc7b5;
-}
-
 html.dark .report-header,
 html.dark .report-actions,
 html.dark .input-tip {
@@ -1908,9 +1870,15 @@ html.dark .source-domain {
   color: #b4c5b8;
 }
 
-html.dark .report-notice {
+html.dark .report-notice,
+html.dark .impact-notice {
   background: #393629;
   color: #d2c18d;
+}
+
+html.dark .impact-subsection h4,
+html.dark .impact-item strong {
+  color: #b7cfbc;
 }
 
 html.dark .history-search .el-input__wrapper {
@@ -1931,7 +1899,6 @@ html.dark .empty-card h3 {
     grid-template-columns: 1fr;
   }
 }
-
 
 @media (max-width: 800px) {
   .sidebar {
@@ -1995,6 +1962,7 @@ html.dark .empty-card h3 {
   .input-actions {
     width: 100%;
     justify-content: flex-end;
+    flex-wrap: wrap;
   }
 
   .report-header {
@@ -2003,6 +1971,11 @@ html.dark .empty-card h3 {
 
   .report-actions {
     flex-wrap: wrap;
+  }
+
+  .source-item {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>
