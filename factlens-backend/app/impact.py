@@ -65,14 +65,27 @@ def _clean_event(item, source_map: dict):
     if not src:
         # 没有可核对的来源就不展示，避免编造历史事件
         return None
+    when = _cut(item.get("time"), 40)
+    process = _cut(item.get("process"))
+    impact_text = _cut(item.get("impact"))
+    relevance = _cut(item.get("relevance") or item.get("relation"))
+    source_title = _cut(src.get("title"), 60)
+    source_url = src.get("url", "")
+    # 同时给两套字段名：前端读 title/date/description/relation/sources，
+    # 接口约定里用的是 name/time/process/relevance/source_url，两套都保留。
     return {
         "name": name,
-        "time": _cut(item.get("time"), 40),
-        "process": _cut(item.get("process")),
-        "impact": _cut(item.get("impact")),
-        "relevance": _cut(item.get("relevance")),
-        "source_title": _cut(src.get("title"), 60),
-        "source_url": src.get("url", ""),
+        "title": name,
+        "time": when,
+        "date": when,
+        "process": process,
+        "description": process,
+        "impact": impact_text,
+        "relevance": relevance,
+        "relation": relevance,
+        "source_title": source_title,
+        "source_url": source_url,
+        "sources": [{"title": source_title, "url": source_url}],
     }
 
 
@@ -84,10 +97,12 @@ def _clean_impact(item, source_map: dict):
     if not title or not detail:
         return None
     src = _allowed_url(item.get("source_url") or item.get("url"), source_map)
-    out = {"title": title, "detail": detail, "kind": "推测"}
+    # detail 是接口约定字段，description 是前端当前读取的字段，两个都给。
+    out = {"title": title, "detail": detail, "description": detail, "kind": "推测"}
     if src:
         out["source_title"] = _cut(src.get("title"), 60)
         out["source_url"] = src.get("url", "")
+        out["sources"] = [{"title": out["source_title"], "url": out["source_url"]}]
     return out
 
 
